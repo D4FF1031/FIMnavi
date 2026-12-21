@@ -1,0 +1,20 @@
+# 出力結果はGitHubに上げない
+output/*
+!output/.gitkeep
+
+# 本物のデータ(患者データ・研究の生データ)は上げない
+data/private/
+
+# パスワードや鍵を書いたファイルは上げない
+.env
+*.key
+
+# パソコンが自動で作るゴミファイル
+Thumbs.db
+desktop.ini
+.DS_Store
+
+# Pythonが自動で作るファイル
+__pycache__/
+*.pyc
+.venv/
