@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#1f6f8b">
+<title>FIM採点ナビ</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1d2430;--sub:#5d6675;--line:#e2e5ea;--acc:#1f6f8b;--acc2:#e8f3f6;--warn:#fff4e0;--warnline:#e8b766}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;font-size:16px;line-height:1.6}
+header{position:sticky;top:0;z-index:5;background:var(--card);border-bottom:1px solid var(--line);padding:10px 16px;display:flex;align-items:center;gap:10px}
+header h1{font-size:17px;margin:0;flex:1}
+.tot{font-size:13px;color:var(--sub);text-align:right;line-height:1.3}
+.tot b{color:var(--ink);font-size:16px}
+main{max-width:640px;margin:0 auto;padding:14px 14px 60px}
+h2{font-size:14px;color:var(--sub);margin:18px 4px 8px;font-weight:600}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.item{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px;text-align:left;font:inherit;color:inherit;cursor:pointer;display:flex;justify-content:space-between;align-items:center;min-height:52px}
+.item:active{background:var(--acc2)}
+.item .sc{font-weight:700;font-size:18px;color:var(--acc);min-width:24px;text-align:right}
+.item .sc.none{color:#c3c8cf;font-weight:400}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-top:10px}
+.crumb{font-size:13px;color:var(--sub)}
+.q{font-size:18px;font-weight:600;margin:6px 0 10px}
+.hint{font-size:14px;color:var(--sub);background:var(--bg);border-radius:8px;padding:8px 10px;margin-bottom:12px}
+.opt{display:block;width:100%;margin:8px 0;padding:14px;border-radius:10px;border:1px solid var(--acc);background:var(--card);color:var(--acc);font:inherit;font-weight:600;cursor:pointer;text-align:left}
+.opt:active{background:var(--acc2)}
+.row{display:flex;gap:8px;margin-top:12px}
+.btn{flex:1;padding:11px;border-radius:10px;border:1px solid var(--line);background:var(--card);font:inherit;cursor:pointer;color:var(--ink)}
+.btn.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+.big{font-size:56px;font-weight:700;color:var(--acc);line-height:1;margin:6px 0}
+.lv{font-weight:600}
+.note{background:var(--warn);border:1px solid var(--warnline);border-radius:8px;padding:8px 10px;font-size:14px;margin-top:10px}
+.path{font-size:13px;color:var(--sub);margin-top:10px;padding-left:16px}
+.path li{margin:2px 0}
+details{margin-top:10px;font-size:14px}
+summary{cursor:pointer;color:var(--acc)}
+.foot{font-size:12px;color:var(--sub);margin-top:24px;line-height:1.5}
+.hide{display:none}
+.safe{background:#e8f3f6;border:1px solid #b9dbe5;border-radius:8px;padding:8px 12px;font-size:13px;color:#1f5568;margin-bottom:4px}
+</style>
+</head>
+<body>
+<header><h1>FIM採点ナビ</h1><div class="tot" id="tot"></div></header>
+<main>
+<div class="safe">入力した内容は保存も送信もされません。ページを閉じると消えます。</div>
+<div id="home"></div>
+<div id="flow" class="hide"></div>
+</main>
+<script>
+const LV={7:"完全自立",6:"修正自立",5:"監視・準備",4:"最小介助",3:"中等度介助",2:"最大介助",1:"全介助"};
+const CLV={7:"完全自立",6:"修正自立",5:"監視・準備",4:"最小限の促し",3:"中等度の促し",2:"最大の促し",1:"全介助"};
+
+// 運動項目の共通フロー(英国版FIM+FAMの決定木に準拠)
+function motor(s){return {
+ start:{q:s.help,hint:s.helpHint||"見守り・声かけ・準備も「手助け」に含めます。普段「している」状態で答えます。",o:[["はい(手助けあり)","half"],["いいえ(1人で行う)","dev"]]},
+ dev:{q:s.dev,o:[["はい","=6"],["いいえ","=7"]]},
+ half:{q:s.half||"本人が作業の半分以上を自分で行っていますか?",o:[["はい","sup"],["いいえ","tot"]]},
+ sup:{q:s.sup,hint:"体に触れる介助がないこと。",o:[["はい","=5"],["いいえ(触れる介助がある)",s.minNode||"min"]]},
+ min:{q:s.min,hint:"本人が75%以上を行っている状態です。",o:[["はい","=4"],["いいえ(もう少し介助が多い)","=3"]]},
+ tot:{q:s.tot,hint:"2人介助が必要な場合も1点です。",o:[["はい","=1"],["いいえ(本人も25〜49%行っている)","=2"]]},
+ ...(s.extra||{})
+};}
+
+// 認知項目の共通フロー
+function cog(s){return {
+ start:{q:s.help,hint:s.helpHint||"病棟・訓練室など1日を通した様子で判断します。",o:[["はい(助けが必要)","half"],["いいえ","dev"]]},
+ dev:{q:s.dev,o:[["はい","=6"],["いいえ","=7"]]},
+ half:{q:s.half,o:[["はい","r10"],["いいえ","tot"]]},
+ r10:{q:s.r10,hint:"助けが必要な場面が10%未満なら5点です。",o:[["はい","=5"],["いいえ","r25"]]},
+ r25:{q:s.r25,hint:"10〜25%なら4点、25〜50%なら3点です。",o:[["はい","=4"],["いいえ","=3"]]},
+ tot:{q:s.tot,o:[["はい","=1"],["いいえ(25〜49%はできる)","=2"]]}
+};}
+
+// 失敗(失禁)頻度のフロー
+function acc(kind){return {
+ start:{q:`${kind}の失敗(衣類・シーツを汚す)はありますか?`,hint:kind==="排尿"?"カテーテルからの漏れ、尿器・差し込み便器のこぼれも失敗に含みます。":"人工肛門からの漏れ、便器のこぼれも失敗に含みます。",o:[["ある","daily"],["ない","dev"]]},
+ dev:{q:`失敗しないために、器具(${kind==="排尿"?"カテーテル・尿器・パッド等":"人工肛門・便器等"})や薬を使っていますか?`,o:[["はい","=6"],["いいえ","=7"]]},
+ daily:{q:"ほぼ毎日、失敗がありますか?",o:[["はい","help"],["いいえ","week"]]},
+ help:{q:"本人が失敗を減らそうと、何か協力していますか?(ナースコールで知らせる等)",o:[["はい","=2"],["いいえ(尿意・便意の訴えもない)","=1"]]},
+ week:{q:"失敗は週1回より多いですか?",hint:"例:2〜7日に1回なら「はい」",o:[["はい","=3"],["いいえ","fort"]]},
+ fort:{q:"失敗は2週に1回より多いですか?",hint:"例:10〜14日に1回なら「はい」、3〜4週に1回なら「いいえ」",o:[["はい","=4"],["いいえ","=5"]]}
+};}
+
+const ITEMS=[
+{id:"eat",g:"セルフケア",n:"食事",inc:"配膳後、適切な食器で口に運ぶ・咀嚼・嚥下まで。経管栄養の管理も含む。",
+ f:motor({help:"食事(または経管栄養の管理)で、人の手助けや見守りを受けていますか?",
+ dev:"自助具・形態調整食を使う/時間がかかりすぎる/むせ等の安全面の懸念/経管栄養を自分で管理している、のいずれかに当てはまりますか?",
+ sup:"手助けは、見守り・声かけか、準備(装具の装着、食べ物を切る、容器を開ける等)だけですか?",
+ min:"手助けは、スプーンを手に持たせる・時々すくう程度ですか?",
+ tot:"介助者がほぼすべて口に運んでいますか?(または経管栄養を本人が全く管理していない)"})},
+{id:"groom",g:"セルフケア",n:"整容",inc:"①口腔ケア ②整髪 ③手洗い ④洗顔 ⑤髭剃り・化粧(該当時)。洗髪は含まない。",
+ f:motor({help:"整容で、人の手助けや見守りを受けていますか?",
+ dev:"自助具を使う/時間がかかりすぎる/安全面の懸念、のいずれかに当てはまりますか?",
+ sup:"手助けは、見守り・声かけか、準備(歯ブラシに歯磨き粉をつける、道具を並べる等)だけですか?",
+ min:"手助けは、タオルを手に渡す程度か、5つの作業のうち1つだけですか?",
+ tot:"介助者がほぼすべての整容を行っていますか?"})},
+{id:"bath",g:"セルフケア",n:"清拭",inc:"首から下を洗う・すすぐ・拭く(背中は除く)。10部位で考える。浴槽・シャワー・ベッド上いずれも可。",
+ f:motor({help:"体を洗う・すすぐ・拭くことで、人の手助けや見守りを受けていますか?",
+ dev:"長柄ブラシ等の自助具を使う/時間がかかりすぎる/安全面の懸念(湯温の調整など)、のいずれかに当てはまりますか?",
+ half:"見守りや準備だけで、体はすべて本人が洗っていますか?",
+ sup:"手助けは、見守り・声かけか、準備(道具を並べる、お湯を用意する等)だけですか?",
+ extra:{half:{q:"介助者が洗う部位はありますか?(10部位:胸、右腕、左腕、腹、陰部、殿部、右大腿、左大腿、右下腿〜足、左下腿〜足)",o:[["ない(見守り・準備のみ)","=5"],["ある","area"]]},
+  area:{q:"介助者が洗う部位は、10部位のうちいくつですか?",hint:"2人介助なら1点です。",o:[["1〜2部位","=4"],["3〜5部位","=3"],["6〜7部位","=2"],["8〜10部位","=1"]]}}})},
+{id:"ub",g:"セルフケア",n:"更衣(上半身)",inc:"腰より上の着脱。衣類を取り出す動作、上肢装具の着脱も含む。",
+ f:motor({help:"上半身の着替えで、人の手助けや見守りを受けていますか?",
+ dev:"ボタンエイド等の自助具・マジックテープの服を使う/時間がかかりすぎる/安全面の懸念、のいずれかに当てはまりますか?",
+ sup:"手助けは、見守り・声かけか、準備(服を用意する、装具をつける等)だけですか?",
+ min:"手助けは、ボタンやファスナー程度(工程の25%未満)ですか?",
+ tot:"介助者がほぼすべて着せていますか?(工程の75%以上を介助)"})},
+{id:"lb",g:"セルフケア",n:"更衣(下半身)",inc:"腰より下の着脱(下着、ズボン、靴下、靴)。下肢装具の着脱も含む。",
+ f:motor({help:"下半身の着替えで、人の手助けや見守りを受けていますか?",
+ dev:"リーチャー等の自助具を使う/時間がかかりすぎる/安全面の懸念、のいずれかに当てはまりますか?",
+ sup:"手助けは、見守り・声かけか、準備(服を用意する、装具をつける等)だけですか?",
+ min:"手助けは、ボタン・ファスナー・靴ひも程度(工程の25%未満)ですか?",
+ tot:"介助者がほぼすべて着せていますか?(工程の75%以上を介助)"})},
+{id:"toilet",g:"セルフケア",n:"トイレ動作",inc:"①排泄前の衣服の調整 ②お尻を拭く(生理用品含む) ③排泄後の衣服の調整。排尿と排便で差があれば低い方。",
+ f:motor({help:"トイレでの衣服の上げ下げやお尻を拭くことで、人の手助けや見守りを受けていますか?",
+ dev:"手すり等の補助具を使う/時間がかかりすぎる/安全面の懸念、のいずれかに当てはまりますか?",
+ half:"3つの作業(前の衣服・拭く・後の衣服)のうち、介助が必要なものはありますか?",
+ sup:"手助けは、見守り・声かけか、準備(物品を用意する等)だけですか?",
+ extra:{half:{q:"3つの作業(前の衣服・拭く・後の衣服)のうち、介助が必要なものはいくつですか?",hint:"2人介助なら1点です。",o:[["なし(見守り・準備のみ)","=5"],["体を支える程度だけ","=4"],["1つ","=3"],["2つ","=2"],["3つすべて","=1"]]}}})},
+{id:"blad",g:"排泄コントロール",n:"排尿管理",two:true,inc:"排尿の介助量(尿器・カテーテル・薬の管理)と、失敗の頻度の2つで採点し、低い方を採ります。",
+ f:motor({help:"排尿の管理(尿器・差し込み便器・カテーテル・薬など)で、人の手助けや見守りを受けていますか?",
+ dev:"カテーテル・尿器・パッド等の器具や、排尿のための薬を使っていますか?(自分で管理している)",
+ half:"本人が排尿管理の半分以上を自分で行っていますか?",
+ sup:"手助けは、見守り・声かけか、準備(尿器を置く・捨てる等)だけですか?",
+ min:"手助けは、器具を手渡す・最初に尿器を当てる程度ですか?",
+ tot:"介助者が器具の扱いをほぼすべて行っていますか?"}),f2:acc("排尿")},
+{id:"bowel",g:"排泄コントロール",n:"排便管理",two:true,inc:"排便の介助量(便器・坐薬・浣腸・下剤・人工肛門の管理)と、失敗の頻度の2つで採点し、低い方を採ります。",
+ f:motor({help:"排便の管理(便器・坐薬・浣腸・人工肛門など)で、人の手助けや見守りを受けていますか?",
+ dev:"便器・坐薬・浣腸・摘便・下剤などを使っていますか?(自分で管理している)",
+ half:"本人が排便管理の半分以上を自分で行っていますか?",
+ sup:"手助けは、見守り・声かけか、準備(便器を持ってくる・片付ける等)だけですか?",
+ min:"手助けは、器具を手渡す・便器を当てる程度ですか?",
+ tot:"介助者が器具の扱いや坐薬の挿入など、ほぼすべて行っていますか?"}),f2:acc("排便")},
+{id:"tr1",g:"移乗",n:"ベッド・椅子・車椅子",inc:"ベッド⇔椅子・車椅子の移乗。歩行の人は椅子からの立ち上がりも含む。",
+ f:motor({help:"ベッド・椅子・車椅子の乗り移りで、人の手助けや見守りを受けていますか?",
+ dev:"スライディングボード・手すり等を使う/時間がかかりすぎる/安全面の懸念、のいずれかに当てはまりますか?",
+ sup:"手助けは、見守り・声かけか、準備(ブレーキをかける・フットレストを上げる等)だけですか?",
+ min:"手助けは、触れる・支える程度(介助者が体重を受けない)ですか?",
+ tot:"介助者がほぼ持ち上げている、2人介助、またはリフトを使っていますか?"})},
+{id:"tr2",g:"移乗",n:"トイレ移乗",inc:"便器への移乗と立ち上がり。トイレまでの移動は含まない。",
+ f:motor({help:"便器への乗り移りで、人の手助けや見守りを受けていますか?",
+ dev:"手すり・補高便座・スライディングボード等を使う/時間がかかりすぎる/安全面の懸念、のいずれかに当てはまりますか?",
+ sup:"手助けは、見守り・声かけか、準備(ブレーキ・フットレスト等)だけですか?",
+ min:"手助けは、触れる・支える程度(介助者が体重を受けない)ですか?",
+ tot:"介助者がほぼ持ち上げている、2人介助、または便器に移らない(おむつ・便器のみ)ですか?"})},
+{id:"tr3",g:"移乗",n:"浴槽・シャワー",inc:"浴槽またはシャワー椅子への出入り。浴室までの移動は含まない。",
+ f:motor({help:"浴槽・シャワーへの出入りで、人の手助けや見守りを受けていますか?",helpHint:"ベッド上で清拭のみの場合は1点です。",
+ dev:"手すり・シャワーチェア・バスボード等を使う/時間がかかりすぎる/安全面の懸念、のいずれかに当てはまりますか?",
+ sup:"手助けは、見守り・声かけか、準備(ブレーキ・フットレスト等)だけですか?",
+ min:"手助けは、触れる・支える程度(介助者が体重を受けない)ですか?",
+ tot:"介助者がほぼ持ち上げている、2人介助、または浴槽・シャワーに移らないですか?"})},
+{id:"loco",g:"移動",n:"歩行・車椅子",inc:"主な移動手段(歩行か車椅子)で採点。基準は50m、家庭内レベルは15m。",
+ f:{start:{q:"普段の主な移動手段はどちらですか?",hint:"退院時に多く使う方で採点します。",o:[["歩行","w1"],["車椅子","c1"]]},
+ w1:{q:"50m歩くときに、人の手助けや見守りを受けていますか?",o:[["はい","w15"],["いいえ","wdev"]]},
+ wdev:{q:"装具・義足・杖や歩行器を使う/時間がかかりすぎる/安全面の懸念、のいずれかに当てはまりますか?",o:[["はい","=6"],["いいえ","=7"]]},
+ w15:{q:"15m以上なら、手助けなしで歩けますか?(補助具ありでもよい)",hint:"「はい」なら家庭内歩行の例外として5点です。",o:[["はい","=5"],["いいえ","w50"]]},
+ w50:{q:"介助者1人の手助けで、50m以上歩いていますか?",o:[["はい","wsup"],["いいえ","w2"]]},
+ wsup:{q:"手助けは、見守り・声かけか、装具をつける準備だけですか?",o:[["はい","=5"],["いいえ","wmin"]]},
+ wmin:{q:"手助けは、触れる・軽く支える程度(介助者が体重を受けない)ですか?",o:[["はい","=4"],["いいえ(介助者が一部体重を受ける)","=3"]]},
+ w2:{q:"歩けるのは15m未満、または2人介助が必要ですか?",o:[["はい","=1"],["いいえ(1人介助で15m以上)","=2"]]},
+ c1:{q:"車椅子で50m進むときに、人の手助けや見守りを受けていますか?",hint:"車椅子は最高6点です。",o:[["はい","c15"],["いいえ","=6"]]},
+ c15:{q:"15m以上なら、手助けなしで車椅子をこげますか?",hint:"「はい」なら家庭内レベルとして5点です。",o:[["はい","=5"],["いいえ","c50"]]},
+ c50:{q:"介助者1人の手助けで、50m以上進んでいますか?",o:[["はい","csup"],["いいえ","c2"]]},
+ csup:{q:"手助けは、見守り・声かけか、準備(ブレーキ・フットレスト等)だけですか?",o:[["はい","=5"],["いいえ","cmin"]]},
+ cmin:{q:"手助けは、曲がり角や段差のときだけ程度ですか?",o:[["はい","=4"],["いいえ","=3"]]},
+ c2:{q:"進めるのは15m未満、または2人介助が必要ですか?",o:[["はい","=1"],["いいえ(1人介助で15m以上)","=2"]]}}},
+{id:"stair",g:"移動",n:"階段",inc:"12〜14段(1階分)の昇降。4〜6段なら家庭内レベルの例外。",
+ f:{start:{q:"12〜14段の昇り降りで、人の手助けや見守りを受けていますか?",hint:"していない(練習でも行っていない)場合は1点です。",o:[["はい","s46"],["いいえ","sdev"]]},
+ sdev:{q:"手すり・杖を使う/時間がかかりすぎる/安全面の懸念、のいずれかに当てはまりますか?",o:[["はい","=6"],["いいえ","=7"]]},
+ s46:{q:"4〜6段なら、手助けなしで昇り降りできますか?(手すりありでもよい)",hint:"「はい」なら例外として5点です。",o:[["はい","=5"],["いいえ","s12"]]},
+ s12:{q:"介助者1人の手助けで、12段以上昇り降りしていますか?",o:[["はい","ssup"],["いいえ","s2"]]},
+ ssup:{q:"手助けは、見守り・声かけだけですか?",o:[["はい","=5"],["いいえ","smin"]]},
+ smin:{q:"手助けは、触れる・軽く支える程度ですか?",o:[["はい","=4"],["いいえ","=3"]]},
+ s2:{q:"4段未満しかできない、2人介助、または昇降していませんか?",o:[["はい","=1"],["いいえ(1人介助で4段以上)","=2"]]}}},
+{id:"comp",g:"コミュニケーション",n:"理解",cog:true,inc:"聴覚または視覚(文字・手話・ジェスチャー)による理解。よく使う方で採点。",
+ f:cog({help:"複雑・抽象的な内容(家族のこと、ニュース、お金の話など)の理解に、助けが必要ですか?",
+ dev:"時間がかかる、眼鏡・補聴器を使う、または複雑な内容でわずかに理解しにくさがありますか?",
+ half:"基本的な日常の内容(空腹、痛みなど)は、半分以上理解できていますか?",
+ r10:"助け(ゆっくり話す、繰り返す、ジェスチャー等)が必要なのは、ごくまれ(10%未満)ですか?",
+ r25:"助けが必要なのは、時々(25%未満)ですか?",
+ tot:"ほとんど理解できない(25%未満)、または促しても反応が不適切・一貫しないですか?"})},
+{id:"expr",g:"コミュニケーション",n:"表出",cog:true,inc:"音声・文字・ジェスチャー・コミュニケーションボード等による表出。",
+ f:cog({help:"複雑・抽象的な内容を伝えるのに、助けが必要ですか?",
+ dev:"時間がかかる、補助具(コミュニケーション機器等)を使う、または軽い構音障害・喚語困難がありますか?",
+ half:"基本的な欲求(空腹、のどの渇き、痛みなど)は、半分以上伝えられていますか?",
+ r10:"聞き手の助け(促し、推測)が必要なのは、ごくまれ(10%未満)ですか?",
+ r25:"聞き手の助けが必要なのは、時々(25%未満)ですか?",
+ tot:"ほとんど伝えられない(25%未満)、またははい/いいえも確実でないですか?"})},
+{id:"soc",g:"社会的認知",n:"社会的交流",cog:true,inc:"職員・他患者・家族と適切に関わる力。不適切な行動(かんしゃく、暴言、過度の笑い泣き、引きこもり等)で判断。",
+ f:cog({help:"他者と適切に関わるために、助け(見守り・声かけ・介入)が必要ですか?",
+ dev:"場に慣れるのに時間がかかる、決まった環境でのみ適切、または行動を抑えるための薬を使っていますか?",
+ half:"半分以上の時間は、適切に関われていますか?",
+ r10:"助けが必要なのは、ごくまれか、慣れない・ストレスのある場面だけ(10%未満)ですか?",
+ r25:"助けが必要なのは、時々(25%未満)ですか?",
+ tot:"常に介入が必要ですか?(適切に関われるのが25%未満)"})},
+{id:"prob",g:"社会的認知",n:"問題解決",cog:true,inc:"日常の問題への対処と判断。複雑な問題(服薬管理、お金、対人関係)と日常的な問題(ナースコールを押す等)で考える。",
+ f:cog({help:"複雑な問題(お金の管理、対人関係など)の解決に、他者の助けが必要ですか?",
+ dev:"判断に時間がかかる、または慣れない場面で取りかかり・判断・修正にわずかな困難がありますか?",
+ half:"日常的な問題は、半分以上自分で解決できていますか?",
+ r10:"助けが必要なのは、ごくまれか、慣れない・ストレスのある場面だけ(10%未満)ですか?",
+ r25:"助けが必要なのは、時々(25%未満)ですか?",
+ tot:"常に助けが必要、または問題を解決できないですか?"})},
+{id:"mem",g:"社会的認知",n:"記憶",cog:true,inc:"よく会う人の認識、日課の記憶、頼まれたことを言われなくても実行できるか。",
+ f:cog({help:"人・日課・頼まれごとを覚えておくのに、他者の助けが必要ですか?",
+ dev:"わずかに覚えにくさがある、またはメモ・手帳など自分で工夫して覚えていますか?",
+ half:"半分以上の時間は、覚えていられますか?",
+ r10:"思い出させる必要があるのは、ごくまれか、ストレスのある場面だけ(10%未満)ですか?",
+ r25:"思い出させる必要があるのは、時々(25%未満)ですか?",
+ tot:"常に思い出させる必要がある、またはほとんど覚えていられない(25%未満)ですか?"})}
+];
+
+const scores={};
+let cur=null,part=1,node="start",hist=[],part1=null;
+
+function $(id){return document.getElementById(id)}
+function esc(s){return String(s).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]))}
+
+function totals(){let m=0,c=0,n=0;ITEMS.forEach(it=>{const s=scores[it.id];if(s){n++;if(it.cog)c+=s.v;else m+=s.v;}});return{m,c,n}}
+function renderTot(){const t=totals();$("tot").innerHTML=`運動 <b>${t.m}</b>/91 認知 <b>${t.c}</b>/35<br>合計 <b>${t.m+t.c}</b> (${t.n}/18項目)`}
+
+function renderHome(){
+ let h="",g="";
+ ITEMS.forEach(it=>{if(it.g!==g){if(g)h+="</div>";g=it.g;h+=`<h2>${g}</h2><div class="grid">`}
+  const s=scores[it.id];h+=`<button class="item" onclick="startItem('${it.id}')"><span>${it.n}</span><span class="sc ${s?"":"none"}">${s?s.v:"–"}</span></button>`});
+ h+="</div>";
+ h+=`<div class="row"><button class="btn" onclick="resetAll()">点数をすべて消す</button></div>
+ <div class="foot">採点の原則:普段「している」ADLで採点/日によって違えば低い方/迷ったら低い方/2人介助は1点。<br>英国版 UK FIM+FAM 採点マニュアル(Version 2.2)の決定木をもとに作成。院内の採点ルールがある場合はそちらを優先してください。</div>`;
+ $("home").innerHTML=h;renderTot();
+}
+
+function startItem(id){cur=ITEMS.find(x=>x.id===id);part=1;node="start";hist=[];part1=null;show()}
+function flowOf(){return part===2?cur.f2:cur.f}
+function show(){
+ $("home").classList.add("hide");$("flow").classList.remove("hide");
+ const n=flowOf()[node];const pl=cur.two?(part===1?"(1/2 介助量)":"(2/2 失敗の頻度)"):"";
+ let h=`<div class="card"><div class="crumb">${esc(cur.g)} › <b>${esc(cur.n)}</b> ${pl}</div>`;
+ if(node==="start"&&part===1)h+=`<details><summary>この項目に含まれる範囲</summary><div class="hint" style="margin-top:6px">${esc(cur.inc)}</div></details>`;
+ h+=`<div class="q">${esc(n.q)}</div>`;
+ if(n.hint)h+=`<div class="hint">${esc(n.hint)}</div>`;
+ n.o.forEach((o,i)=>{h+=`<button class="opt" onclick="pick(${i})">${esc(o[0])}</button>`});
+ h+=`<div class="row"><button class="btn" onclick="back()">戻る</button><button class="btn" onclick="home()">項目一覧へ</button></div></div>`;
+ $("flow").innerHTML=h;window.scrollTo(0,0);
+}
+function pick(i){
+ const n=flowOf()[node],o=n.o[i];hist.push({part,node,a:o[0],q:n.q});
+ if(o[1][0]==="="){const v=+o[1].slice(1);
+  if(cur.two&&part===1){part1=v;part=2;node="start";show();return}
+  finish(v)}else{node=o[1];show()}
+}
+function back(){if(!hist.length){home();return}const h=hist.pop();part=h.part;node=h.node;if(part===1)part1=null;show()}
+function home(){$("flow").classList.add("hide");$("home").classList.remove("hide");renderHome();window.scrollTo(0,0)}
+function finish(v){
+ let final=v,detail="";
+ if(cur.two){final=Math.min(part1,v);detail=`<div class="note">介助量 <b>${part1}点</b> / 失敗の頻度 <b>${v}点</b> → 低い方の <b>${final}点</b> を採用</div>`}
+ const L=cur.cog?CLV:LV;
+ let h=`<div class="card"><div class="crumb">${esc(cur.g)} › <b>${esc(cur.n)}</b></div><div class="big">${final}</div><div class="lv">${L[final]}</div>${detail}`;
+ if(cur.id==="loco")h+=`<div class="note">15m自立による5点は「家庭内移動」の例外です。</div>`;
+ if(cur.id==="stair")h+=`<div class="note">4〜6段自立による5点は「家庭内」の例外です。</div>`;
+ if(cur.two)h+=`<div class="note">失敗頻度の区切り(2週に1回)は英国版の基準です。日本で使われる基準と異なる場合があるので、院内で確認してください。</div>`;
+ h+=`<details open><summary>回答の流れ</summary><ol class="path">${hist.map(x=>`<li>${esc(x.q)} → <b>${esc(x.a)}</b></li>`).join("")}</ol></details>`;
+ h+=`<div class="row"><button class="btn" onclick="startItem('${cur.id}')">やり直す</button><button class="btn pri" onclick="save(${final})">この点数で決定</button></div></div>`;
+ $("flow").innerHTML=h;window.scrollTo(0,0);
+}
+function save(v){scores[cur.id]={v};home()}
+function resetAll(){for(const k in scores)delete scores[k];renderHome()}
+renderHome();
+if("serviceWorker" in navigator){navigator.serviceWorker.register("sw.js").catch(()=>{})}
+</script>
+</body>
+</html>
